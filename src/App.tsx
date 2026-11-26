@@ -30,6 +30,8 @@ import { DiagnosticHistory } from './components/DiagnosticHistory';
 import { PipelineProgress } from './components/PipelineProgress';
 import { ConfidenceChart } from './components/ConfidenceChart';
 import { SummaryStats } from './components/SummaryStats';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 const DEFAULT_MODEL = 'gemini-3-flash-preview';
 
@@ -496,6 +498,8 @@ export default function App() {
 
           {/* Zone 3: Workspace Controls */}
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton appTheme={theme} lang={lang} />
+
             <button
               type="button"
               onClick={() => setLang((prev) => (prev === 'en' ? 'ar' : 'en'))}
@@ -911,6 +915,8 @@ export default function App() {
           )}
         </div>
       </main>
+
+      <OfflineIndicator appTheme={theme} lang={lang} />
     </div>
   );
 }
