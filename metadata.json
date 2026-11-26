@@ -1,0 +1,8 @@
+{
+  "name": "META REPORT KERNEL",
+  "description": "Multi-agent hardware and software diagnostic workstation for blueprint teardown, root-cause telemetry, and repair architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
