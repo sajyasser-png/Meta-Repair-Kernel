@@ -190,6 +190,12 @@ export const UI_COPY = {
       'Security & firmware advisories',
       'Root cause & first fix step',
     ],
+    starterActions: [
+      'Diagnose Linux kernel crash or OOM',
+      'Debug Docker & PostgreSQL latency spike',
+      'Trace PCB power rail voltage drop',
+      'Audit Nginx & TLS handshake failure',
+    ],
     // Export Markdown Headings
     exportHeading: 'Meta Repair Kernel - Diagnostic Report',
     exportSymptom: 'Symptom',
@@ -385,6 +391,12 @@ export const UI_COPY = {
       'ما الأدوات والقياسات المطلوبة؟',
       'فحص المخاطر وتحديثات الأمان',
       'ملخص السبب وأول خطوة إصلاح',
+    ],
+    starterActions: [
+      'تشخيص انهيار خدمة Linux أو OOM',
+      'تحليل بطء Docker واتصالات قاعدة البيانات',
+      'تتبع هبوط جهد التغذية في لوحة إلكترونية',
+      'فحص أخطاء Nginx ومصافحة TLS',
     ],
     // Export Markdown Headings
     exportHeading: 'نواة تقارير الإصلاح - تقرير التشخيص',

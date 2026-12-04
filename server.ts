@@ -209,19 +209,63 @@ function isQuotaOrRateError(error: any): boolean {
 
 function isModelUnavailableError(error: any): boolean {
   const msg = String(error?.message || error || "");
-  return msg.includes("404") || msg.includes("NOT_FOUND") || msg.includes("is not found");
+  return (
+    msg.includes("404") ||
+    msg.includes("NOT_FOUND") ||
+    msg.includes("is not found") ||
+    msg.includes("not supported for generateContent")
+  );
 }
 
-function getCandidateModels(primaryModel: string): string[] {
+function isTransientModelError(error: any): boolean {
+  const msg = String(error?.message || error || "");
+  return (
+    isQuotaOrRateError(error) ||
+    isModelUnavailableError(error) ||
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("overloaded") ||
+    msg.includes("Service Unavailable") ||
+    msg.includes("500") ||
+    msg.includes("INTERNAL") ||
+    msg.includes("timeout") ||
+    msg.includes("Timeout")
+  );
+}
+
+function isSearchToolUnsupportedError(error: any): boolean {
+  const msg = String(error?.message || error || "");
+  return (
+    msg.includes("googleSearch") ||
+    msg.includes("Search") ||
+    msg.includes("search") ||
+    msg.includes("tool") ||
+    msg.includes("Tool") ||
+    msg.includes("INVALID_ARGUMENT") ||
+    msg.includes("FAILED_PRECONDITION") ||
+    msg.includes("not supported") ||
+    msg.includes("400")
+  );
+}
+
+function getCandidateModels(primaryModel?: string): string[] {
+  const chosen = cleanModelName(primaryModel);
   const fallbacks = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
     "gemini-3.5-flash",
-    "gemini-3.1-flash-lite",
-    "gemini-4-hydrogen",
-    "gemini-3-flash-preview",
+    "gemini-robotics-er-2-preview",
+    "gemini-3.5-flash-lite",
   ];
-  return [primaryModel, ...fallbacks.filter((m) => m !== primaryModel)];
+  return [chosen, ...fallbacks.filter((m) => m !== chosen)];
+}
+
+function getSuggestionCandidateModels(): string[] {
+  return [
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
+  ];
 }
 
 function formatErrorMessage(error: any, isArabic: boolean): string {
@@ -347,26 +391,35 @@ async function startServer() {
 
       let response: any = null;
       let lastError: any = null;
+      const attemptSearchModes = enableWebSearch !== false ? [true, false] : [false];
       for (const candidate of getCandidateModels(cleanModel)) {
-        try {
-          response = await ai.models.generateContent({
-            model: candidate,
-            contents: messages,
-            config: buildModelConfig(candidate, {
-              systemInstruction,
-              temperature: 0.45,
-              enableWebSearch: enableWebSearch !== false,
-            }),
-          });
-          lastError = null;
-          break;
-        } catch (err: any) {
-          lastError = err;
-          if (isQuotaOrRateError(err) || isModelUnavailableError(err)) {
-            continue;
+        let candidateSucceeded = false;
+        for (const useSearch of attemptSearchModes) {
+          try {
+            response = await ai.models.generateContent({
+              model: candidate,
+              contents: messages,
+              config: buildModelConfig(candidate, {
+                systemInstruction,
+                temperature: 0.45,
+                enableWebSearch: useSearch,
+              }),
+            });
+            lastError = null;
+            candidateSucceeded = true;
+            break;
+          } catch (err: any) {
+            lastError = err;
+            if (useSearch && (isSearchToolUnsupportedError(err) || isTransientModelError(err))) {
+              continue;
+            }
+            if (isTransientModelError(err)) {
+              break;
+            }
+            throw err;
           }
-          throw err;
         }
+        if (candidateSucceeded) break;
       }
       if (!response && lastError) throw lastError;
 
@@ -437,7 +490,7 @@ async function startServer() {
 
       for (const candidate of getCandidateModels(cleanModel)) {
         if (closed) break;
-        const attemptSearchModes = enableWebSearch ? [true, false] : [false];
+        const attemptSearchModes = enableWebSearch !== false ? [true, false] : [false];
         let candidateSucceeded = false;
 
         for (const useSearch of attemptSearchModes) {
@@ -472,18 +525,10 @@ async function startServer() {
             break;
           } catch (err: any) {
             lastError = err;
-            const errMsg = String(err?.message || "");
-            const isToolUnsupported =
-              useSearch &&
-              !emittedText &&
-              (errMsg.includes("googleSearch") ||
-                errMsg.includes("Search") ||
-                errMsg.includes("INVALID_ARGUMENT") ||
-                errMsg.includes("400"));
-            if (isToolUnsupported) {
+            if (useSearch && !emittedText && (isSearchToolUnsupportedError(err) || isTransientModelError(err))) {
               continue;
             }
-            if (!emittedText && (isQuotaOrRateError(err) || isModelUnavailableError(err))) {
+            if (!emittedText && isTransientModelError(err)) {
               break;
             }
             throw err;
@@ -529,19 +574,48 @@ async function startServer() {
   app.post("/api/chat/suggestions", async (req, res) => {
     const isArabic = req.body?.lang === "ar";
     try {
-      const { messages = [], context = {}, lang, customApiKey, force = false } = req.body;
+      const {
+        messages = [],
+        context = {},
+        lang,
+        customApiKey,
+        force = false,
+        enableWebSearch = true,
+      } = req.body;
       const resolvedKey = resolveApiKey(customApiKey);
       const ai = createGenAIClient(resolvedKey);
-      const cleanModel = cleanModelName(context?.modelUsed);
+      const searchEnabled = enableWebSearch !== false;
 
-      const recentDialogue = Array.isArray(messages)
-        ? messages
-            .slice(-6)
-            .map((m: any) => `${m.role === "user" ? "User" : "Assistant"}: ${String(m.parts?.[0]?.text || "").slice(0, 500)}`)
-            .join("\n")
-        : "";
+      const defectStr = String(context?.defect || "").trim().slice(0, 600);
+      const archStr = String(context?.archeologist || "").trim().slice(0, 900);
+      const telStr = String(context?.telemetry || "").trim().slice(0, 900);
+      const patchStr = String(context?.architect || "").trim().slice(0, 900);
+      const notesStr = String(context?.scratchpad || "").trim().slice(0, 500);
 
-      const suggestionCacheKey = `${lang || "ar"}|${String(context?.defect || "").slice(0, 120)}|${recentDialogue.slice(-180)}|${resolvedKey?.slice(-6) || "env"}`;
+      const safeMsgs = Array.isArray(messages) ? messages : [];
+      const recentDialogue = safeMsgs
+        .slice(-6)
+        .map((m: any) => `${m.role === "user" ? "User" : "Assistant"}: ${String(m.parts?.[0]?.text || "").slice(0, 600)}`)
+        .join("\n");
+
+      const userSubstance = safeMsgs
+        .filter((m: any) => m.role === "user")
+        .map((m: any) => String(m.parts?.[0]?.text || ""))
+        .join(" ")
+        .replace(/\b(hi|hello|hey|yo|salam|marhaba|thanks|ok|okay)\b/gi, "")
+        .replace(/(أهلا|اهلا|مرحبا|مرحباً|السلام عليكم|هلا|حياك|شكراً|شكرا|تمام|طيب)/g, "")
+        .replace(/[^\p{L}\p{N}]+/gu, "")
+        .trim();
+
+      const hasTopic =
+        Boolean(defectStr) ||
+        Boolean(archStr) ||
+        Boolean(telStr) ||
+        Boolean(patchStr) ||
+        Boolean(notesStr) ||
+        userSubstance.length >= 6;
+
+      const suggestionCacheKey = `${lang || "ar"}|${searchEnabled ? "web1" : "web0"}|${hasTopic ? "topic" : "greet"}|${defectStr.slice(0, 100)}|${telStr.slice(0, 60)}|${patchStr.slice(0, 60)}|${notesStr.slice(0, 60)}|${recentDialogue.slice(-180)}|${resolvedKey?.slice(-6) || "env"}`;
       if (!force) {
         const cached = suggestionCache.get(suggestionCacheKey);
         if (cached && Date.now() - cached.ts < 30000) {
@@ -551,113 +625,154 @@ async function startServer() {
 
       const nowDate = new Date().toISOString().slice(0, 10);
 
-      const hasTopic =
-        Boolean(String(context.defect || "").trim()) ||
-        Boolean(String(context.architect || "").trim()) ||
-        recentDialogue.trim().length > 24;
-
       const prompt = isArabic
-        ? `تاريخ اليوم: ${nowDate}.
-أنت محرك اقتراحات ذكي لمنصة تشخيص تقني. بناءً على وصف العطل، خطة الإصلاح، وآخر النقاش:
-
-وصف العطل: ${String(context.defect || "").slice(0, 500)}
-ملخص خطة الإصلاح: ${String(context.architect || "").slice(0, 700)}
-آخر النقاش:
+        ? !hasTopic
+          ? `تاريخ اليوم: ${nowDate}.
+أنت محرك الاقتراحات المرجعي لمنصة «نواة تقارير الإصلاح» (Meta Repair Kernel) — منصة تشخيص أعطال البرمجيات، الخوادم، الأنظمة المدمجة، والعتاد الإلكتروني.
+المستخدم فتح الجلسة أو ألقى تحية فقط دون طرح عطل تقني بعد:
 ${recentDialogue || "بداية الجلسة."}
 
-القواعد الصارمة:
-- إذا كان النقاش مجرد تحية بسيطة دون موضوع تقني بعد، اجعل "worldBrief" فارغاً "" واقترح 4 مواضيع بداية تقنية قصيرة.
-- إذا وُجد موضوع أو عطل تقني، ابحث في الويب واكتب "worldBrief" في جملة واحدة واضحة ومختصرة تربط الموضوع بأحدث مستجد واقعي، ثم 4 اقتراحات متابعة قصيرة ومباشرة (4 إلى 7 كلمات لكل اقتراح).
-- أرجع JSON صالحاً فقط دون أي نص قبله أو بعده:
+المطلوب بدقة:
+1. اجعل "worldBrief" نصاً فارغاً "" تماماً.
+2. أنشئ 4 اقتراحات بداية تقنية احترافية وقابلة للنقر الفوري (4 إلى 8 كلمات لكل اقتراح)، تغطي مجالات عملية واضحة (مثل: أعطال Linux/Kernel، بطء أو انهيار Docker/قواعد البيانات، أعطال إمداد الطاقة أو UART في العتاد/المتحكمات، وفحص ثغرة CVE أو شهادات TLS). لا تكتب أسئلة عامة مثل "بسّط الشرح" أو مواضيع خارج التقنية والهندسة.
+3. أرجع JSON صالحاً فقط:
 {
   "worldBrief": "",
   "suggestions": [
-    "اقتراح قصير 1",
-    "اقتراح قصير 2",
-    "اقتراح قصير 3",
-    "اقتراح قصير 4"
+    "اقتراح تقني 1",
+    "اقتراح تقني 2",
+    "اقتراح تقني 3",
+    "اقتراح تقني 4"
+  ]
+}`
+          : `تاريخ اليوم: ${nowDate}.
+أنت كبير مهندسي الاعتمادية والتشخيص الجنائي (Staff Forensics & SRE Lead) لمنصة «نواة تقارير الإصلاح».
+حلل كامل السياق التقني التالي بدقة متناهية:
+
+- وصف العطل: ${defectStr || "غير محدد (يُستنتج من النقاش)"}
+- 01 المستكشف الهندسي: ${archStr || "غير متوفر"}
+- 02 راصد القياسات (الجذر): ${telStr || "غير متوفر"}
+- 03 مهندس الإصلاح (الخطة): ${patchStr || "غير متوفر"}
+- ملاحظات المستخدم الميدانية: ${notesStr || "لا توجد"}
+- آخر النقاش:
+${recentDialogue || "لا يوجد نقاش بعد."}
+
+القواعد الصارمة للاحترافية والدقة:
+1. لخّص في "worldBrief" جملة واحدة دقيقة ومكثفة فقط (بحد أقصى 24 كلمة): ${
+              searchEnabled
+                ? "استعن ببحث الويب للتحقق من أحدث تنبيه واقعي أو CVE أو إصدار أو خطأ معروف مرتبط مباشرة بالتقنية المذكورة، أو صف نقطة الخطر الحرجة بدقة."
+                : "صف أولوية الفحص أو المخاطرة الجذرية المباشرة بناءً على السياق الموجود فقط دون اختلاق أخبار خارجية."
+            }
+2. أنشئ 4 اقتراحات متابعة هندسية دقيقة ومحددة بالأسماء/المكونات/الأوامر من السياق أعلاه، لا تكرر ما تمت الإجابة عنه في النقاش، وتغطي المحاور الأربعة بالترتيب:
+   - الاقتراح 1 (فحص تشخيصي دقيق): أمر طرفية أو نقطة قياس/فحص محددة لعزل العطل.
+   - الاقتراح 2 (تحقق إصدارات/ثغرات): فحص التوافق، التحديثات، أو الأعطال المعروفة للنسخة/القطعة.
+   - الاقتراح 3 (إدارة المخاطر والتراجع): فحص الآثار الجانبية أو خطة التراجع الآمن قبل التطبيق.
+   - الاقتراح 4 (التحقق والبديل): اختبار التأكد من زوال العطل أو خطة بديلة موثوقة.
+3. كل اقتراح من 4 إلى 8 كلمات، مباشر، عملي، وخالٍ تماماً من المقدمات والرموز الغريبة.
+4. أرجع JSON صالحاً فقط دون أي نص قبله أو بعده:
+{
+  "worldBrief": "",
+  "suggestions": [
+    "اقتراح 1",
+    "اقتراح 2",
+    "اقتراح 3",
+    "اقتراح 4"
+  ]
+}`
+        : !hasTopic
+        ? `Today's date: ${nowDate}.
+You are the prompt architect for Meta Repair Kernel (systems, software, server, and hardware forensics workstation).
+The user only greeted or started an empty session with no technical fault yet:
+${recentDialogue || "Session start."}
+
+Requirements:
+1. Set "worldBrief" strictly to "".
+2. Provide 4 concrete, domain-diverse diagnostic starter prompts (4-8 words each) covering Linux kernel/service crashes, container/DB latency, embedded/hardware power or bus faults, and TLS/CVE audits. Never output meta prompts like "Simplify explanation".
+3. Return ONLY valid JSON:
+{
+  "worldBrief": "",
+  "suggestions": [
+    "Starter 1",
+    "Starter 2",
+    "Starter 3",
+    "Starter 4"
   ]
 }`
         : `Today's date: ${nowDate}.
-You are a concise contextual follow-up engine for a technical diagnostic workstation.
+You are the Staff Forensics & SRE Lead for Meta Repair Kernel.
+Analyze the full engineering context below:
 
-Defect: ${String(context.defect || "").slice(0, 500)}
-Repair Plan Summary: ${String(context.architect || "").slice(0, 700)}
-Recent Dialogue:
-${recentDialogue || "Session start."}
+- Symptom / Defect: ${defectStr || "Inferred from dialogue"}
+- 01 Archeologist Blueprint: ${archStr || "N/A"}
+- 02 Telemetry Root Cause: ${telStr || "N/A"}
+- 03 Patch Architect Plan: ${patchStr || "N/A"}
+- Field Scratchpad Notes: ${notesStr || "None"}
+- Recent Dialogue:
+${recentDialogue || "None yet."}
 
-Strict rules:
-- If the dialogue is only a casual greeting with no technical topic yet, set "worldBrief" to "" and give 4 crisp starter diagnostic prompts.
-- If a technical issue/system is present, use web search for a crisp 1-sentence "worldBrief" on current real-world context, plus 4 short actionable prompts (4-7 words each).
-- Return ONLY valid JSON:
+Strict precision rules:
+1. Set "worldBrief" to ONE sharp, high-signal sentence (max 24 words): ${
+            searchEnabled
+              ? "Use web search to surface a relevant current advisory, CVE, firmware/release note, or critical operational risk tied directly to the active tech stack."
+              : "Summarize the primary root-cause verification priority from the diagnostic context only (do not invent external news)."
+          }
+2. Provide 4 razor-sharp, non-redundant follow-up prompts (4-8 words each) referencing specific components, commands, or failure modes in the context, covering:
+   - Prompt 1: Exact diagnostic CLI probe, log filter, or hardware test point.
+   - Prompt 2: Real-world version regression, firmware errata, or security advisory check.
+   - Prompt 3: Rollback guardrail, safety limit, or side-effect check before patching.
+   - Prompt 4: Post-fix verification metric or reliable secondary workaround.
+3. Return ONLY valid JSON:
 {
   "worldBrief": "",
   "suggestions": [
-    "Short prompt 1",
-    "Short prompt 2",
-    "Short prompt 3",
-    "Short prompt 4"
+    "Follow-up 1",
+    "Follow-up 2",
+    "Follow-up 3",
+    "Follow-up 4"
   ]
 }`;
 
-      const fastCandidates = Array.from(
-        new Set([
-          "gemini-2.5-flash",
-          "gemini-3-flash-preview",
-          cleanModel,
-          "gemini-2.5-flash-lite",
-          "gemini-3.5-flash",
-          "gemini-3.1-flash-lite-preview",
-        ])
-      );
+      const suggestionCandidates = getSuggestionCandidateModels();
+      const searchPasses = searchEnabled && hasTopic ? [true, false] : [false];
 
       let response: any = null;
       let lastError: any = null;
-      for (const candidate of fastCandidates) {
-        const searchModes = !hasTopic || candidate.includes("lite") ? [false] : [true, false];
-        let succeeded = false;
-        for (const useSearch of searchModes) {
+      for (const useSearch of searchPasses) {
+        let passSucceeded = false;
+        for (const candidate of suggestionCandidates) {
           try {
             response = await withTimeout(
               ai.models.generateContent({
                 model: candidate,
                 contents: prompt,
                 config: buildModelConfig(candidate, {
-                  temperature: 0.35,
-                  maxOutputTokens: 650,
+                  temperature: 0.25,
+                  maxOutputTokens: 700,
                   thinkingBudget: 0,
                   enableWebSearch: useSearch,
                   responseMimeType: useSearch ? undefined : "application/json",
                 }),
               }),
-              useSearch ? 6500 : 5000,
+              useSearch ? 8500 : 5500,
               `Suggestions timeout (${candidate})`
             );
             lastError = null;
-            succeeded = true;
+            passSucceeded = true;
             break;
           } catch (err: any) {
             lastError = err;
             const errMsg = String(err?.message || "");
-            if (errMsg.includes("Suggestions timeout")) {
-              continue;
-            }
             if (
-              useSearch &&
-              (errMsg.includes("googleSearch") ||
-                errMsg.includes("Search") ||
-                errMsg.includes("INVALID_ARGUMENT") ||
-                errMsg.includes("400"))
+              errMsg.includes("Suggestions timeout") ||
+              (useSearch && isSearchToolUnsupportedError(err)) ||
+              isTransientModelError(err)
             ) {
               continue;
-            }
-            if (isQuotaOrRateError(err) || isModelUnavailableError(err)) {
-              break;
             }
             throw err;
           }
         }
-        if (succeeded) break;
+        if (passSucceeded) break;
       }
 
       if (!response && lastError) {
@@ -678,9 +793,15 @@ Strict rules:
         .replace(/```\s*$/i, "")
         .trim();
 
+      const normalizeSuggestion = (s: string) =>
+        s
+          .replace(/^[-*•\d.)\s"]+/, "")
+          .replace(/["]+$/, "")
+          .trim();
+
       const isSafeSuggestion = (s: string) =>
         s.length >= 4 &&
-        s.length <= 90 &&
+        s.length <= 110 &&
         !s.includes("```") &&
         !s.includes("worldBrief") &&
         !s.includes("suggestions") &&
@@ -696,8 +817,9 @@ Strict rules:
           }
           if (Array.isArray(parsed.suggestions)) {
             suggestions = parsed.suggestions
-              .filter((s: unknown): s is string => typeof s === "string" && isSafeSuggestion(s.trim()))
-              .map((s: string) => s.trim())
+              .filter((s: unknown): s is string => typeof s === "string")
+              .map((s: string) => normalizeSuggestion(s))
+              .filter(isSafeSuggestion)
               .slice(0, 4);
           }
         } catch {
@@ -708,17 +830,21 @@ Strict rules:
       if (suggestions.length === 0 && cleanedRaw) {
         const arrMatch = cleanedRaw.match(/"suggestions"\s*:\s*\[([\s\S]*)/);
         if (arrMatch) {
-          const quoted = Array.from(arrMatch[1].matchAll(/"([^"\n]{4,90})"/g))
-            .map((m) => m[1].trim())
+          const quoted = Array.from(arrMatch[1].matchAll(/"([^"\n]{4,110})"/g))
+            .map((m) => normalizeSuggestion(m[1]))
             .filter(isSafeSuggestion);
           suggestions = quoted.slice(0, 4);
         } else if (!cleanedRaw.includes("{") && !cleanedRaw.includes("\"worldBrief\"")) {
           suggestions = cleanedRaw
             .split(/\r?\n/)
-            .map((line: string) => line.replace(/^[-*•\d.)\s"]+|["]+$/g, "").trim())
+            .map((line: string) => normalizeSuggestion(line))
             .filter(isSafeSuggestion)
             .slice(0, 4);
         }
+      }
+
+      if (!hasTopic) {
+        worldBrief = "";
       }
 
       const payload = { suggestions, worldBrief, sources };
@@ -821,6 +947,7 @@ Strict rules:
           const aiModel = cleanModelName(configStr.model);
           const temperature = configStr.temperature !== undefined ? configStr.temperature : 0.3;
           const maxTokens = configStr.maxTokens || 2048;
+          const enableWebSearch = data.enableWebSearch !== false;
 
           // --- Simulated Redis Caching Layer ---
           const cacheKey =
@@ -833,6 +960,8 @@ Strict rules:
             maxTokens +
             "-" +
             lang +
+            "-" +
+            (enableWebSearch ? "web1" : "web0") +
             "-" +
             (configStr.archeologistInstructions || "") +
             "-" +
@@ -871,36 +1000,47 @@ Strict rules:
           ): Promise<string> => {
             let fullText = "";
             let lastErr: any = null;
+            const searchModes = enableWebSearch ? [true, false] : [false];
             for (const candidate of getCandidateModels(aiModel)) {
               if (wsAborted || ws.readyState !== WebSocket.OPEN) return fullText;
-              let stageText = "";
-              try {
-                const resp = await ai.models.generateContentStream({
-                  model: candidate,
-                  contents,
-                  config: buildModelConfig(candidate, {
-                    systemInstruction,
-                    temperature,
-                    maxOutputTokens: maxTokens,
-                  }),
-                });
-                for await (const chunk of resp) {
-                  if (wsAborted || ws.readyState !== WebSocket.OPEN) return stageText;
-                  if (chunk.text) {
-                    stageText += chunk.text;
-                    emitAndCache({ agent, type: "chunk", text: chunk.text });
+              let stageSucceeded = false;
+              for (const useSearch of searchModes) {
+                if (wsAborted || ws.readyState !== WebSocket.OPEN) return fullText;
+                let stageText = "";
+                try {
+                  const resp = await ai.models.generateContentStream({
+                    model: candidate,
+                    contents,
+                    config: buildModelConfig(candidate, {
+                      systemInstruction,
+                      temperature,
+                      maxOutputTokens: maxTokens,
+                      enableWebSearch: useSearch,
+                    }),
+                  });
+                  for await (const chunk of resp) {
+                    if (wsAborted || ws.readyState !== WebSocket.OPEN) return stageText;
+                    if (chunk.text) {
+                      stageText += chunk.text;
+                      emitAndCache({ agent, type: "chunk", text: chunk.text });
+                    }
                   }
+                  fullText = stageText;
+                  lastErr = null;
+                  stageSucceeded = true;
+                  break;
+                } catch (err: any) {
+                  lastErr = err;
+                  if (useSearch && !stageText && (isSearchToolUnsupportedError(err) || isTransientModelError(err))) {
+                    continue;
+                  }
+                  if (!stageText && isTransientModelError(err)) {
+                    break;
+                  }
+                  throw err;
                 }
-                fullText = stageText;
-                lastErr = null;
-                break;
-              } catch (err: any) {
-                lastErr = err;
-                if (!stageText && (isQuotaOrRateError(err) || isModelUnavailableError(err))) {
-                  continue;
-                }
-                throw err;
               }
+              if (stageSucceeded) break;
             }
             if (lastErr && !fullText && !wsAborted) throw lastErr;
             return fullText;

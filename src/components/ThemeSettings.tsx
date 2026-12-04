@@ -40,9 +40,15 @@ interface ThemeSettingsProps {
 const DEFAULT_MODELS = [
   'gemini-3-flash-preview',
   'gemini-4-hydrogen',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-robotics-er-2-preview',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-pro-preview',
+  'gemini-2.5-flash',
   'gemini-2.5-pro',
 ];
 
@@ -147,7 +153,7 @@ export function ThemeSettings({
             m.replace(/^models\//, '')
           );
           const merged = Array.from(
-            new Set(['gemini-3-flash-preview', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite', config.model, ...normalized])
+            new Set([...DEFAULT_MODELS, config.model, ...normalized])
           );
           setAvailableModels(merged);
         }
@@ -161,7 +167,7 @@ export function ThemeSettings({
 
   useEffect(() => {
     fetchModels();
-  }, []);
+  }, [userApiKey]);
 
   const changedFields = useMemo(() => {
     const tags: string[] = [];

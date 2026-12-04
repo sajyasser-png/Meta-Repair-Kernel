@@ -52,6 +52,7 @@ interface SmartAssistantProps {
   scratchpad?: string;
   onAppendToScratchpad?: (text: string) => void;
   externalPrompt?: { text: string; seq: number } | null;
+  onWebSearchChange?: (enabled: boolean) => void;
 }
 
 const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
@@ -91,6 +92,7 @@ export function SmartAssistant({
   scratchpad = '',
   onAppendToScratchpad,
   externalPrompt,
+  onWebSearchChange,
 }: SmartAssistantProps) {
   const [internalMessages, setInternalMessages] = useState<ChatMessage[]>([]);
   const messages = controlledMessages ?? internalMessages;
@@ -148,7 +150,8 @@ export function SmartAssistant({
     } catch {
       // Ignore storage quota errors
     }
-  }, [settings]);
+    onWebSearchChange?.(settings.enableWebSearch);
+  }, [settings, onWebSearchChange]);
 
   useEffect(() => {
     try {
@@ -302,7 +305,8 @@ export function SmartAssistant({
 
       const lastMsgId = dialogueMessages[dialogueMessages.length - 1]?.id || 'init';
       const keyTag = (localStorage.getItem('meta_user_api_key') || userApiKey || '').trim().slice(-6);
-      const sig = `${lang}|${contextDefect.slice(0, 80)}|${agents.architect.status}|${dialogueMessages.length}|${lastMsgId}|${keyTag}`;
+      const notesSnippet = settings.syncScratchpad ? scratchpad.trim() : '';
+      const sig = `${lang}|${settings.enableWebSearch ? 'web1' : 'web0'}|${contextDefect.slice(0, 80)}|${agents.architect.status}|${dialogueMessages.length}|${lastMsgId}|${notesSnippet.slice(0, 80)}|${keyTag}`;
       if (!force && lastSuggestionSignatureRef.current === sig) return;
 
       suggestionsAbortRef.current?.abort();
@@ -329,8 +333,10 @@ export function SmartAssistant({
               archeologist: agents.archeologist.content,
               telemetry: agents.telemetry.content,
               architect: agents.architect.content,
+              scratchpad: notesSnippet,
               modelUsed: cleanModel,
             },
+            enableWebSearch: settings.enableWebSearch,
             lang,
             force,
             customApiKey: (() => {
@@ -375,6 +381,9 @@ export function SmartAssistant({
       agents.architect.status,
       cleanModel,
       userApiKey,
+      scratchpad,
+      settings.enableWebSearch,
+      settings.syncScratchpad,
     ]
   );
 
@@ -735,8 +744,17 @@ export function SmartAssistant({
 
   const directivesDirty = draftDirectives.trim() !== settings.customInstructions.trim();
 
+  const hasAnySessionContext =
+    hasContext ||
+    contextDefect.trim().length > 0 ||
+    messages.some((m) => !m.error && m.text.trim().length > 0);
+
   const visibleSuggestions =
-    dynamicSuggestions.length > 0 ? dynamicSuggestions.slice(0, 4) : [...copy.quickActions];
+    dynamicSuggestions.length > 0
+      ? dynamicSuggestions.slice(0, 4)
+      : hasAnySessionContext
+      ? [...copy.quickActions]
+      : [...copy.starterActions];
 
   const personaModes: AssistantPersonaMode[] = ['architect', 'rapid', 'deep', 'mentor'];
 

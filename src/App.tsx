@@ -286,6 +286,19 @@ export default function App() {
   const userApiKeyRef = useRef(userApiKey);
   userApiKeyRef.current = userApiKey;
 
+  const [assistantWebSearch, setAssistantWebSearch] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('meta_assistant_settings');
+      if (!raw) return true;
+      const parsed = JSON.parse(raw);
+      return typeof parsed.enableWebSearch === 'boolean' ? parsed.enableWebSearch : true;
+    } catch {
+      return true;
+    }
+  });
+  const assistantWebSearchRef = useRef(assistantWebSearch);
+  assistantWebSearchRef.current = assistantWebSearch;
+
   useEffect(() => {
     const trimmed = userApiKey.trim();
     if (!trimmed) {
@@ -547,6 +560,7 @@ export default function App() {
             config: currentConfig,
             lang: activeLang,
             customApiKey: safeCustomKey,
+            enableWebSearch: assistantWebSearchRef.current,
           })
         );
       };
@@ -1264,6 +1278,7 @@ export default function App() {
               scratchpad={scratchpad}
               onAppendToScratchpad={handleAppendToScratchpad}
               externalPrompt={externalAssistantPrompt}
+              onWebSearchChange={setAssistantWebSearch}
             />
           ) : (
             <>
@@ -1404,6 +1419,7 @@ export default function App() {
                         scratchpad={scratchpad}
                         onAppendToScratchpad={handleAppendToScratchpad}
                         externalPrompt={externalAssistantPrompt}
+                        onWebSearchChange={setAssistantWebSearch}
                       />
                     )}
 
@@ -2161,6 +2177,7 @@ export default function App() {
               scratchpad={scratchpad}
               onAppendToScratchpad={handleAppendToScratchpad}
               externalPrompt={externalAssistantPrompt}
+              onWebSearchChange={setAssistantWebSearch}
             />
           )}
         </div>
