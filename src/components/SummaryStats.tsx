@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Database, Layers, Clock, Cpu } from 'lucide-react';
 import { ThemeType, DiagnosticRecord, AgentState, AgentType } from '../types';
 import { THEME_TOKENS } from '../themeTokens';
@@ -23,6 +23,8 @@ export function SummaryStats({
 }: SummaryStatsProps) {
   const t = THEME_TOKENS[appTheme];
   const copy = UI_COPY[lang];
+  const [liveElapsedMs, setLiveElapsedMs] = useState(0);
+  const runStartRef = useRef<number | null>(null);
 
   const totalRuns = useMemo(() => {
     try {
@@ -47,7 +49,39 @@ export function SummaryStats({
     agents.architect.status,
   ].some((s) => s === 'running');
 
-  const timeStr = sessionTimeMs ? `${(sessionTimeMs / 1000).toFixed(1)}s` : '—';
+  const allIdle =
+    agents.archeologist.status === 'idle' &&
+    agents.telemetry.status === 'idle' &&
+    agents.architect.status === 'idle';
+
+  useEffect(() => {
+    if (allIdle) {
+      runStartRef.current = null;
+      setLiveElapsedMs(0);
+      return;
+    }
+    if (!runningStage) {
+      return;
+    }
+    if (!runStartRef.current) {
+      runStartRef.current = Date.now();
+    }
+    const timer = window.setInterval(() => {
+      if (runStartRef.current) {
+        setLiveElapsedMs(Date.now() - runStartRef.current);
+      }
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [runningStage, allIdle]);
+
+  const displayTimeMs =
+    runningStage && liveElapsedMs > 0
+      ? liveElapsedMs
+      : sessionTimeMs && sessionTimeMs > 0
+      ? sessionTimeMs
+      : liveElapsedMs;
+
+  const timeStr = displayTimeMs > 0 ? `${(displayTimeMs / 1000).toFixed(1)}s` : '—';
   const tokensStr = sessionTokens ? `~${sessionTokens.toLocaleString()}` : '—';
 
   const metrics = [

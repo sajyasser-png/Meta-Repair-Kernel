@@ -26,7 +26,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ appTheme, la
       <button
         type="button"
         onClick={install}
-        className={`h-9 px-3 border flex items-center gap-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${t.btnRadius} ${t.primaryBtn} ${t.accentRing}`}
+        className={`h-8 px-2.5 border flex items-center gap-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${t.btnRadius} ${t.primaryBtn} ${t.accentRing}`}
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
         <span>{isAr ? 'تثبيت التطبيق' : 'Install App'}</span>
@@ -40,7 +40,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ appTheme, la
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className={`h-9 px-3 border flex items-center gap-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${t.btnRadius} ${t.secondaryBtn} ${t.accentRing}`}
+          className={`h-8 px-2.5 border flex items-center gap-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${t.btnRadius} ${t.secondaryBtn} ${t.accentRing}`}
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span>{isAr ? 'تثبيت على iOS' : 'Install on iOS'}</span>

@@ -37,6 +37,7 @@ export function PipelineProgress({
 
   return (
     <section
+      id="pipeline-progress-section"
       aria-label={copy.pipelineTitle}
       className={`border ${t.windowSurface} ${t.radius} overflow-hidden transition-colors`}
     >

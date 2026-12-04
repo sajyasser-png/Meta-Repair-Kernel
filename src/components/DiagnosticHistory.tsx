@@ -36,6 +36,9 @@ export function DiagnosticHistory({
   const [expandedBatches, setExpandedBatches] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [confirmUndoBatch, setConfirmUndoBatch] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteBatchId, setConfirmDeleteBatchId] = useState<string | null>(null);
 
   const t = THEME_TOKENS[appTheme];
   const copy = UI_COPY[lang];
@@ -53,6 +56,30 @@ export function DiagnosticHistory({
     }
   }, [historyVersion]);
 
+  useEffect(() => {
+    if (!confirmClearAll) return;
+    const timer = window.setTimeout(() => setConfirmClearAll(false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [confirmClearAll]);
+
+  useEffect(() => {
+    if (!confirmUndoBatch) return;
+    const timer = window.setTimeout(() => setConfirmUndoBatch(false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [confirmUndoBatch]);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const timer = window.setTimeout(() => setConfirmDeleteId(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteId]);
+
+  useEffect(() => {
+    if (!confirmDeleteBatchId) return;
+    const timer = window.setTimeout(() => setConfirmDeleteBatchId(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteBatchId]);
+
   const persistRecords = (next: DiagnosticRecord[]) => {
     setRecords(next);
     if (next.length === 0) {
@@ -66,7 +93,6 @@ export function DiagnosticHistory({
   const handleClear = () => {
     if (!confirmClearAll) {
       setConfirmClearAll(true);
-      setTimeout(() => setConfirmClearAll(false), 3500);
       return;
     }
     setConfirmClearAll(false);
@@ -75,15 +101,30 @@ export function DiagnosticHistory({
 
   const handleDeleteRecord = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setConfirmDeleteId(null);
     persistRecords(records.filter((r) => r.id !== id));
   };
 
   const handleDeleteBatch = (batchId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (confirmDeleteBatchId !== batchId) {
+      setConfirmDeleteBatchId(batchId);
+      return;
+    }
+    setConfirmDeleteBatchId(null);
     persistRecords(records.filter((r) => r.batchId !== batchId));
   };
 
   const handleUndoLastBatch = () => {
+    if (!confirmUndoBatch) {
+      setConfirmUndoBatch(true);
+      return;
+    }
+    setConfirmUndoBatch(false);
     const batchRecords = records.filter((d) => d.batchId);
     if (batchRecords.length === 0) return;
 
@@ -114,13 +155,15 @@ export function DiagnosticHistory({
       `"${r.archeologist.replace(/"/g, '""')}"`,
     ]);
 
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `batch_export_${batchId}.csv`;
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
@@ -128,9 +171,7 @@ export function DiagnosticHistory({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return records;
     return records.filter(
-      (r) =>
-        r.defect.toLowerCase().includes(q) ||
-        r.modelUsed.toLowerCase().includes(q)
+      (r) => r.defect.toLowerCase().includes(q) || r.modelUsed.toLowerCase().includes(q)
     );
   }, [records, searchQuery]);
 
@@ -181,6 +222,7 @@ export function DiagnosticHistory({
   const renderRecord = (record: DiagnosticRecord) => {
     const date = new Date(record.timestamp);
     const isSelected = record.id === currentRecordId;
+    const isConfirmingDel = confirmDeleteId === record.id;
 
     return (
       <div
@@ -194,10 +236,8 @@ export function DiagnosticHistory({
             onSelectRecord(record);
           }
         }}
-        className={`px-3 py-2.5 border cursor-pointer transition-all duration-150 group flex items-center justify-between gap-2 ${t.innerRadius} ${t.accentRing} ${
-          isSelected
-            ? t.accentSoft
-            : `${t.windowSubSurface} hover:brightness-110`
+        className={`px-3 py-2 border cursor-pointer transition-all duration-150 group flex items-center justify-between gap-2 ${t.innerRadius} ${t.accentRing} ${
+          isSelected ? t.accentSoft : `${t.windowSubSurface} hover:brightness-110`
         }`}
       >
         <div className="min-w-0 flex-1">
@@ -209,7 +249,7 @@ export function DiagnosticHistory({
             )}
             <span className="truncate">{record.defect}</span>
           </h4>
-          <div className={`text-[11px] font-mono tabular-nums flex items-center gap-1.5 mt-1 ${t.textMuted}`}>
+          <div className={`text-[11px] font-mono tabular-nums flex items-center gap-1.5 mt-0.5 ${t.textMuted}`}>
             <span>
               {date.toLocaleDateString()} {date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </span>
@@ -224,14 +264,19 @@ export function DiagnosticHistory({
           <button
             type="button"
             onClick={(e) => handleDeleteRecord(record.id, e)}
-            className={`p-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all ${t.btnRadius} ${t.dangerGhostBtn} cursor-pointer`}
+            className={`h-6 px-1.5 flex items-center gap-1 text-[11px] transition-all ${t.btnRadius} cursor-pointer ${
+              isConfirmingDel
+                ? 'bg-rose-600 text-white opacity-100'
+                : `opacity-0 group-hover:opacity-100 focus:opacity-100 ${t.dangerGhostBtn}`
+            }`}
             title={copy.deleteItem}
             aria-label={copy.deleteItem}
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-3 h-3" />
+            {isConfirmingDel && <span>{copy.confirmBtn}</span>}
           </button>
           <ChevronRight
-            className={`w-4 h-4 shrink-0 rtl:rotate-180 transition-transform ${
+            className={`w-3.5 h-3.5 shrink-0 rtl:rotate-180 transition-transform ${
               isSelected ? t.accentText : `${t.textMuted} opacity-60 group-hover:opacity-100`
             }`}
           />
@@ -243,10 +288,10 @@ export function DiagnosticHistory({
   return (
     <section
       aria-label={copy.memoryTitle}
-      className={`flex flex-col h-full min-h-[340px] max-h-[540px] border ${t.windowSurface} ${t.radius} overflow-hidden transition-colors`}
+      className={`flex flex-col h-[420px] border ${t.windowSurface} ${t.radius} overflow-hidden transition-colors`}
     >
       {/* Window Header Bar */}
-      <div className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 ${t.windowHeader}`}>
+      <div className={`px-3.5 py-2 border-b flex items-center justify-between gap-2 ${t.windowHeader}`}>
         <div className="flex items-center gap-2 min-w-0">
           <History className={`w-3.5 h-3.5 shrink-0 ${t.accentText}`} />
           <h3 className={`text-xs font-semibold tracking-wide truncate ${t.textPrimary}`}>
@@ -264,25 +309,26 @@ export function DiagnosticHistory({
             <button
               type="button"
               onClick={handleUndoLastBatch}
-              className={`h-7 px-2 flex items-center gap-1 text-xs ${t.btnRadius} ${t.ghostBtn} ${t.accentRing} transition-colors cursor-pointer`}
+              className={`h-7 px-2 flex items-center gap-1 text-[11px] font-medium ${t.btnRadius} transition-colors cursor-pointer whitespace-nowrap ${
+                confirmUndoBatch ? 'bg-amber-600 text-white' : t.ghostBtn
+              } ${t.accentRing}`}
               title={copy.undoBatch}
               aria-label={copy.undoBatch}
             >
-              <Undo className="w-3.5 h-3.5" />
+              <Undo className="w-3 h-3" />
+              {confirmUndoBatch && <span>{copy.confirmBtn}</span>}
             </button>
           )}
           {records.length > 0 && (
             <button
               type="button"
               onClick={handleClear}
-              className={`h-7 px-2 flex items-center gap-1 text-xs font-medium ${t.btnRadius} transition-colors cursor-pointer whitespace-nowrap ${
-                confirmClearAll
-                  ? 'bg-rose-600 text-white hover:bg-rose-500'
-                  : t.dangerGhostBtn
+              className={`h-7 px-2 flex items-center gap-1 text-[11px] font-medium ${t.btnRadius} transition-colors cursor-pointer whitespace-nowrap ${
+                confirmClearAll ? 'bg-rose-600 text-white hover:bg-rose-500' : t.dangerGhostBtn
               }`}
               title={copy.clearAll}
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-3 h-3" />
               {confirmClearAll && <span>{copy.confirmClear}</span>}
             </button>
           )}
@@ -296,10 +342,11 @@ export function DiagnosticHistory({
             <Search className={`w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none ${t.textMuted}`} />
             <input
               type="text"
+              dir={lang === 'ar' ? 'rtl' : 'ltr'}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={copy.searchMemory}
-              className={`w-full h-8 ps-8 pe-7 text-xs border transition-all ${t.innerRadius} ${t.inputBg} outline-none`}
+              className={`w-full h-8 ps-8 pe-7 text-xs text-start border transition-all ${t.innerRadius} ${t.inputBg} outline-none`}
             />
             {searchQuery && (
               <button
@@ -316,9 +363,9 @@ export function DiagnosticHistory({
       )}
 
       {/* Records List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      <div className="flex-1 overflow-y-auto kernel-scroll p-2.5 space-y-1.5">
         {groupedRecords.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-center px-4 py-10 space-y-2.5">
+          <div className="flex flex-col items-center justify-center h-full text-center px-4 py-8 space-y-2.5">
             <Clock className={`w-7 h-7 opacity-45 ${t.textMuted}`} />
             <p className={`text-xs leading-relaxed max-w-[240px] ${t.textMuted}`}>
               {records.length === 0 ? copy.emptyMemory : copy.noSearchMatches}
@@ -333,6 +380,7 @@ export function DiagnosticHistory({
               const total = group.records[0].batchTotal || group.records.length;
               const done = group.records.length;
               const date = new Date(group.timestamp);
+              const isConfirmingBatchDel = confirmDeleteBatchId === group.id;
 
               return (
                 <div key={group.id} className="space-y-1.5">
@@ -346,10 +394,10 @@ export function DiagnosticHistory({
                         toggleBatch(group.id);
                       }
                     }}
-                    className={`px-3 py-2.5 border cursor-pointer transition-all flex items-center justify-between gap-2 ${t.windowSubSurface} ${t.innerRadius} ${t.accentRing} hover:brightness-110`}
+                    className={`px-3 py-2 border cursor-pointer transition-all flex items-center justify-between gap-2 ${t.windowSubSurface} ${t.innerRadius} ${t.accentRing} hover:brightness-110`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ListTodo className={`w-4 h-4 shrink-0 ${t.accentText}`} />
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ListTodo className={`w-3.5 h-3.5 shrink-0 ${t.accentText}`} />
                       <div className="min-w-0">
                         <h4 className={`text-xs font-semibold truncate ${t.textPrimary}`}>
                           {copy.batchRun}
@@ -370,7 +418,7 @@ export function DiagnosticHistory({
                       <button
                         type="button"
                         onClick={(e) => handleExportBatch(group.id, e)}
-                        className={`p-1.5 ${t.btnRadius} ${t.ghostBtn} transition-colors cursor-pointer`}
+                        className={`p-1 ${t.btnRadius} ${t.ghostBtn} transition-colors cursor-pointer`}
                         title={copy.exportCsv}
                         aria-label={copy.exportCsv}
                       >
@@ -379,22 +427,25 @@ export function DiagnosticHistory({
                       <button
                         type="button"
                         onClick={(e) => handleDeleteBatch(group.id, e)}
-                        className={`p-1.5 ${t.btnRadius} ${t.dangerGhostBtn} transition-colors cursor-pointer`}
+                        className={`h-6 px-1.5 flex items-center gap-1 text-[11px] ${t.btnRadius} transition-colors cursor-pointer ${
+                          isConfirmingBatchDel ? 'bg-rose-600 text-white' : t.dangerGhostBtn
+                        }`}
                         title={copy.deleteItem}
                         aria-label={copy.deleteItem}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
+                        {isConfirmingBatchDel && <span>{copy.confirmBtn}</span>}
                       </button>
                       {isExpanded ? (
-                        <ChevronDown className={`w-4 h-4 ${t.textMuted}`} />
+                        <ChevronDown className={`w-3.5 h-3.5 ${t.textMuted}`} />
                       ) : (
-                        <ChevronRight className={`w-4 h-4 rtl:rotate-180 ${t.textMuted}`} />
+                        <ChevronRight className={`w-3.5 h-3.5 rtl:rotate-180 ${t.textMuted}`} />
                       )}
                     </div>
                   </div>
 
                   {isExpanded && (
-                    <div className="ps-4 space-y-1.5">
+                    <div className="ps-3.5 space-y-1.5">
                       {group.records.map((r) => renderRecord(r))}
                     </div>
                   )}
